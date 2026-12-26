@@ -74,7 +74,7 @@ def coverage(result):
 
 
 def status(result, codes):
-    if any(c in result.payment_gaps or c in result.refund_gaps for c in codes):
+    if any(c in result.payment_gaps or c in result.refund_gaps or c in result.data.unchecked for c in codes):
         return "不完整"
     if any(c in result.pending for c in codes):
         return "待核算"
@@ -86,7 +86,8 @@ def amount(v):
 
 
 def metrics(summary):
-    return [amount(summary.paid), amount(summary.refund), amount(summary.net), "未运行"]
+    return [amount(summary.paid), amount(summary.refund), amount(summary.net),
+            summary.margin if summary.margin is not None else "待核算"]
 
 
 def dashboard(book, r):
@@ -122,20 +123,21 @@ def build(r):
     book.properties.subject = f"{r.data.day}    ·    模拟数据"
     dashboard(book, r)
     shops = sheet(book, TABS[1], "按预期名单核对    /    缺报不作零销售处理    ·    金额单位 元",
-                  [14, 15, 18, 14, 14, 16, 16, 16, 20, 15],
-                  "平台 店铺编号 交件状态 文件数 付款笔数 支付金额 成功退款 净销售额 基础商品毛利 核算状态".split())
+                  [14, 15, 18, 14, 14, 16, 16, 16, 20, 15, 35],
+                  "平台 店铺编号 交件状态 文件数 付款笔数 支付金额 成功退款 净销售额 基础商品毛利 核算状态 交件依据".split())
     for i, (code, s) in enumerate(r.shops.items(), 4):
         shop = r.data.shops[code]
         state = status(r, [code])
         band(shops, i, [PLATFORMS[code], code, shop.coverage, shop.received,
-                        s.orders if s.paid is not None else None, *metrics(s), state],
+                        s.orders if s.paid is not None else None, *metrics(s), state, shop.receipt],
              ALERT if state != "已核对" else None)
     detail = sheet(book, TABS[2], "商品及运费按交易方向列正数。支付与退款列可分别相加，整单支付只列一次。金额单位 元",
-                   [14, 14, 18, 14, 16, 14, 16, 14, 16, 16, 16, 17, 39, 44],
-                   "平台 店铺编号 订单编号 明细编号 事件编号 类型 商品金额 运费 支付金额 退款金额 规格 数量 来源文件／表／行 成本依据".split())
+                   [14, 14, 18, 14, 16, 14, 16, 14, 16, 16, 16, 12, 39, 18, 45, 16],
+                   "平台 店铺编号 订单编号 明细编号 事件编号 类型 商品金额 运费 支付金额 退款金额 规格 数量 来源文件／表／行 商品成本 成本依据 优惠分摊".split())
     for i, e in enumerate(r.entries, 4):
         band(detail, i, [PLATFORMS[e.code], e.code, e.order, e.line, e.event, e.kind, e.goods,
-                         e.freight, e.paid, e.refund, e.spec, e.qty, e.source, "未运行"],
+                         e.freight, e.paid, e.refund, e.spec, e.qty, e.source,
+                         e.cost, e.basis, e.allocation],
              MINT if e.kind == "退款" else None)
     errors = sheet(book, TABS[3], "橙色需复核，浅色为已排除的重复或未计入事项。来源定位格式为文件、工作表、行号。",
                    [15, 40, 48, 28, 42, 18, 22],
@@ -148,7 +150,32 @@ def build(r):
     return book
 
 
+def reconcile(r):
+    # 从有效事件反向对账，阻止错报、漏行和跨层重复累计。
+    from .sales import aggregate
+    for code, s in r.shops.items():
+        rows = [e for e in r.entries if e.code == code]
+        payments = [e.paid for e in rows if e.paid is not None]
+        refunds = [e.refund for e in rows if e.refund is not None]
+        orders = {e.order for e in rows if e.kind == "商品"}
+        if (len(orders) != s.orders or len(payments) != len(orders)
+                or sum(payments) != (s.paid if s.paid is not None else 0)
+                or sum(refunds) != (s.refund if s.refund is not None else 0)):
+            raise ValueError("店铺交易对账失败")
+        if s.margin is not None:
+            costs = sum(e.cost for e in rows if e.kind == "商品")
+            goods = sum(e.goods if e.kind == "商品" else -e.goods for e in rows)
+            if goods - costs != s.margin:
+                raise ValueError("商品毛利对账失败")
+    for p, summary in r.platforms.items():
+        if summary != aggregate([s for c, s in r.shops.items() if PLATFORMS[c] == p]):
+            raise ValueError("平台对账失败")
+    if aggregate(list(r.shops.values())) != r.company:
+        raise ValueError("公司对账失败")
+
+
 def publish(result, root):
+    reconcile(result)
     day = str(result.data.day)
     folder = Path(root) / day
     folder.mkdir(parents=True, exist_ok=True)
@@ -157,8 +184,14 @@ def publish(result, root):
     try:
         build(result).save(temp)
         book = load_workbook(temp)
-        if book.sheetnames != TABS or book[TABS[1]].max_row != 23:
+        if (book.sheetnames != TABS or book[TABS[1]].max_row != len(result.shops) + 3
+                or book[TABS[2]].max_row != len(result.entries) + 3
+                or book[TABS[3]].max_row != len(result.data.issues) + 3):
             raise ValueError("工作簿复读核对失败")
+        for cell, expected in zip(("A5","C5","E5","G5"), metrics(result.company)):
+            if str(book.active[cell].value) != str(expected):
+                if not isinstance(expected, Decimal) or Decimal(str(book.active[cell].value)) != expected:
+                    raise ValueError("工作簿金额对账失败")
         for version in range(1, 1000000):
             dest = folder / f"销售日报_{day}_v{version:03d}.xlsx"
             try:

@@ -22,6 +22,7 @@ class Shop:
     code: str
     coverage: str = "缺报"
     received: int = 0
+    receipt: str = ""
 
 
 @dataclass
@@ -32,6 +33,7 @@ class Batch:
     lines: list = field(default_factory=list)
     tables: dict = field(default_factory=dict)
     issues: list = field(default_factory=list)
+    unchecked: set = field(default_factory=set)
 
     def issue(self, code, source, reason, action="隔离", ref="", order="", line=""):
         self.issues.append((code, source, reason, action, ref, order, line))
@@ -109,6 +111,7 @@ def read_batch(folder, day):
         # 文件名以模拟店号开头，表内每行再核实归属，空表也能定位。
         code = path.stem[:5]
         if code not in data.shops:
+            data.unchecked.update(data.shops)
             data.issue("", path.name, "文件名无法关联店铺")
             continue
         shop = data.shops[code]
@@ -128,6 +131,10 @@ def read_batch(folder, day):
 
     for code, shop in data.shops.items():
         state, source = declarations.get(code, ("", "交件.xlsx"))
+        shop.receipt = source
+        if state not in ("零订单", "未交文件", "已交文件") or (state == "未交文件" and shop.received):
+            data.unchecked.add(code)
+            data.issue(code, source, "缺少匹配的交件记录或清单状态异常", "核查交件")
         if state == "零订单":
             if not shop.received:
                 shop.coverage = "零订单声明"

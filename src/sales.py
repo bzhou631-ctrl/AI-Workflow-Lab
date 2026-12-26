@@ -1,7 +1,7 @@
 """按独立事件归属日核算。明细、订单和退款使用不同的业务标识。"""
 from collections import defaultdict
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from .intake import PLATFORMS, ZERO, money, read_batch, timestamp
 
@@ -20,6 +20,9 @@ class Entry:
     refund: Decimal | None = None
     spec: str = ""
     qty: int | None = None
+    cost: Decimal | None = None
+    basis: str = ""
+    allocation: Decimal | None = None
 
 
 @dataclass
@@ -27,6 +30,7 @@ class Summary:
     orders: int
     paid: Decimal | None
     refund: Decimal | None
+    margin: Decimal | None
 
     @property
     def net(self):
@@ -42,7 +46,8 @@ def known_sum(values):
 
 def aggregate(rows):
     return Summary(sum(r.orders for r in rows), known_sum(r.paid for r in rows),
-                   known_sum(r.refund for r in rows))
+                   known_sum(r.refund for r in rows),
+                   None if any(r.margin is None for r in rows) else sum(r.margin for r in rows))
 
 
 class Result:
@@ -63,7 +68,10 @@ class Result:
             refunds = [e.refund for e in rows if e.refund is not None]
             paid = known_sum(payments) if code in self.payment_gaps else sum(payments, ZERO)
             refund = known_sum(refunds) if code in self.refund_gaps else sum(refunds, ZERO)
-            self.shops[code] = Summary(len(payments), paid, refund)
+            margin = None
+            if code not in self.pending | self.refund_gaps | self.payment_gaps:
+                margin = sum((e.goods - e.cost if e.kind == "商品" else -e.goods for e in rows), ZERO)
+            self.shops[code] = Summary(len(payments), paid, refund, margin)
         self.platforms = {
             p: aggregate([r for s, r in self.shops.items() if PLATFORMS[s] == p])
             for p in dict.fromkeys(PLATFORMS.values())
@@ -75,16 +83,21 @@ def identifier(value):
     return isinstance(value, str) and bool(value.strip()) and not value.startswith("=")
 
 
+UNPAID = ("未付款", "未付款取消")
+
+
 def order_problem(rows):
     for row in rows:
         if row["owner"] != row["shop"]:
             return "店铺与来源不符"
         if not all(identifier(row[k]) for k in ("order", "line")):
             return "业务编号缺失或格式错误"
-        if row["state"] not in ("已付款", "已发货", "已完成", "已取消", "退款中", "已退款", "未付款"):
-            return "未知订单状态"
-        if row["state"] == "未付款" and not row["at"]:
+        if row["state"] in UNPAID:
+            if row["at"]:
+                return "未付状态与付款时间冲突"
             continue
+        if row["state"] not in ("已付款", "已发货", "已完成", "已取消", "退款中", "已退款"):
+            return "未知订单状态"
         if not row["at"] or not row["updated"]:
             return "业务时间缺失或格式错误"
         if not identifier(row["payment"]):
@@ -105,15 +118,22 @@ def order_problem(rows):
 def payments(result):
     data = result.data
     groups = defaultdict(list)
+    payment_orders = defaultdict(set)
     for row in data.lines:
         groups[row["platform"], row["owner"], row["order"]].append(row)
+        if identifier(row["payment"]):
+            payment_orders[row["owner"], row["payment"]].add(row["order"])
     for (_, code, order), rows in groups.items():
         variants = defaultdict(list)
         for row in rows:
             variants[row["line"]].append(row)
         reason = order_problem(rows)
+        if any(len(payment_orders[code, r["payment"]]) > 1 for r in rows):
+            reason = "同店支付编号关联不同订单"
         if data.shops[code].coverage == "声明冲突":
-            reason = "零订单声明冲突，争议金额待复核"
+            totals = {r["total"] for r in rows}
+            disputed = next(iter(totals)) if len(totals) == 1 and None not in totals else "待核实"
+            reason = f"零订单声明冲突，整单争议 {disputed}（勿按行相加）"
         for copies in variants.values():
             if reason:
                 break
@@ -137,7 +157,7 @@ def payments(result):
             for row in copies[1:]:
                 data.issue(code, row["source"], "完全重复", "重复", copies[0]["source"], order, key)
         first = lines[0]
-        if first["state"] == "未付款" or first["at"].date() != data.day:
+        if first["state"] in UNPAID or first["at"].date() != data.day:
             for row in lines:
                 data.issue(code, row["source"], "未付款或非当日支付", "不计入", "", order, row["line"])
             continue
@@ -153,13 +173,19 @@ def payments(result):
             for row in lines:
                 data.issue(code, row["source"], reason, "隔离", "", order, row["line"])
             continue
+        if None in shares or first["discount"] is None:
+            result.pending.add(code)
+            for row in lines:
+                if row["allocation"] is None or row["discount"] is None:
+                    data.issue(code, row["source"], "超出 MVP 范围：缺少优惠分摊依据",
+                               "利润待核算", "", order, row["line"])
         result.originals.add((code, order))
         for i, row in enumerate(lines):
             # 整单金额与买家运费仅落在稳定排序后的首行。
             result.entries.append(Entry(code, order, row["payment"], "商品", row["line"],
                                         row["source"], row["item"], row["freight"] if not i else None,
                                         paid=row["total"] if not i else None,
-                                        spec=row["spec"], qty=row["qty"]))
+                                        spec=row["spec"], qty=row["qty"], allocation=row["allocation"]))
 
 
 def refunds(result):
@@ -202,9 +228,62 @@ def refunds(result):
         result.entries.append(Entry(code, order, event, "退款", "", source, goods, freight, refund=total))
 
 
+def check_evidence(result):
+    data = result.data
+    proofs = defaultdict(list)
+    for source, (platform, code, day, subsidy, restore, complete) in data.tables["凭据"] or []:
+        if PLATFORMS.get(code) == platform and day == data.day.isoformat():
+            proofs[code].append((source, money(subsidy), restore, complete))
+    for code in data.shops:
+        if len(proofs[code]) != 1:
+            result.refund_gaps.add(code)
+            result.pending.add(code)
+            data.issue(code, "凭据.xlsx", "当日凭据缺失或不唯一", "待核实")
+            continue
+        source, subsidy, restore, complete = proofs[code][0]
+        if complete != "是":
+            result.refund_gaps.add(code)
+            data.issue(code, source, "退款资料不完整", "待核实")
+        if subsidy != ZERO or restore != "否":
+            result.pending.add(code)
+            msg = "超出 MVP 范围：补贴或成本恢复" if subsidy not in (None, ZERO) or restore == "是" else "补贴或成本恢复依据不足"
+            data.issue(code, source, msg, "利润待核算")
+
+
+def costs(result):
+    data = result.data
+    costs_by_spec = defaultdict(list)
+    for source, (platform, code, spec, sku, day, value) in data.tables["成本"] or []:
+        if PLATFORMS.get(code) == platform and day == data.day.isoformat():
+            costs_by_spec[code, spec].append((source, sku, money(value, precision=4)))
+    for e in result.entries:
+        if e.kind != "商品":
+            continue
+        candidates = costs_by_spec[e.code, e.spec]
+        problem = ""
+        if not isinstance(e.qty, int) or isinstance(e.qty, bool) or e.qty <= 0:
+            problem = "数量缺失或异常"
+        elif not identifier(e.spec) or len(candidates) != 1:
+            problem = "规格映射或当日成本无法唯一确定"
+        else:
+            source, sku, unit = candidates[0]
+            if not identifier(sku) or unit is None or unit < 0:
+                problem = "SKU 或成本缺失或异常"
+            else:
+                # 先按明细舍入，不能对汇总的未舍入金额取分。
+                e.cost = (unit * e.qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                e.basis = f"{sku} · {source}"
+        if problem:
+            result.pending.add(e.code)
+            e.basis = problem
+            data.issue(e.code, e.source, problem, "利润待核算", "", e.order, e.line)
+
+
 def calculate(folder, day):
     result = Result(read_batch(folder, day))
     payments(result)
     refunds(result)
+    check_evidence(result)
+    costs(result)
     result.summarize()
     return result
