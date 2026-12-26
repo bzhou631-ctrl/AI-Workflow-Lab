@@ -2,7 +2,7 @@
 
 一个从企业业务需求出发的 AI 自动化学习项目。每个案例都会记录输入、处理规则、输出、异常和验收结果，便于自己复习，也便于在面试中说明设计选择和验证依据。
 
-**当前进度**　第一阶段已搭好 Python 环境、项目目录、Git 仓库和项目技能。现有测试仅检查开发环境。下表中的六个业务项目均处于计划阶段，尚无业务代码或真实数据。
+**当前进度**　多店铺 Excel 订单处理与财务销售日报项目已完成第四阶段工作流设计。可依次查看[需求规格](docs/requirements/multi-store-sales-daily-report.md)、[工作流设计](docs/workflows/multi-store-sales-daily-report.md)和[模拟输入与复核表字段](docs/workflows/sales-daily-report-fields.md)。下一阶段为任务拆分。业务实现和验收尚未开始，现有测试仅检查开发环境。
 
 [环境记录](docs/environment.md) · [学习进度](docs/progress.md) · [第一阶段学习笔记](docs/learning/01-initialization.md) · [技能用法](docs/skills.md) · [协作规范](AGENTS.md)
 
@@ -66,7 +66,7 @@ python -m venv .venv
 | `src/`、`tests/` | Python 源码和自动化测试 |
 | `scripts/`、`prompts/`、`logs/` | 辅助脚本、提示词和仅本地保留的日志 |
 
-## 后续项目计划
+## 实战项目计划
 
 | 顺序 | 项目 | 准备学习的关键问题 |
 | --- | --- | --- |
