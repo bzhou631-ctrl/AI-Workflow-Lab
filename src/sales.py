@@ -1,4 +1,5 @@
 """按独立事件归属日核算。明细、订单和退款使用不同的业务标识。"""
+
 from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
@@ -45,17 +46,21 @@ def known_sum(values):
 
 
 def aggregate(rows):
-    return Summary(sum(r.orders for r in rows), known_sum(r.paid for r in rows),
-                   known_sum(r.refund for r in rows),
-                   None if any(r.margin is None for r in rows) else sum(r.margin for r in rows))
+    return Summary(
+        sum(r.orders for r in rows),
+        known_sum(r.paid for r in rows),
+        known_sum(r.refund for r in rows),
+        None if any(r.margin is None for r in rows) else sum(r.margin for r in rows),
+    )
 
 
 class Result:
     def __init__(self, data):
         self.data = data
         self.entries = []
-        self.payment_gaps = {s for s, shop in data.shops.items()
-                             if shop.coverage in ("缺报", "读取失败", "声明冲突")}
+        self.payment_gaps = {
+            s for s, shop in data.shops.items() if shop.coverage in ("缺报", "读取失败", "声明冲突")
+        }
         self.refund_gaps = set()
         self.originals = set()
         self.pending = set()
@@ -109,8 +114,11 @@ def order_problem(rows):
                 return "负数金额"
     if len({r["payment"] for r in rows}) > 1:
         return "超出 MVP 范围：多次支付"
-    for field in ("at", "total", "freight", "discount"):
-        if len({r[field] for r in rows}) > 1:
+    for field in ("total", "freight", "discount", "at"):
+        values = {r[field] for r in rows}
+        if len(values) > 1:
+            if field != "at" and None not in values:
+                return f"整单金额冲突，差额 {max(values) - min(values)}"
             return "整单字段不一致"
     return ""
 
@@ -137,8 +145,11 @@ def payments(result):
         for copies in variants.values():
             if reason:
                 break
-            if any({k: v for k, v in r.items() if k != "source"} !=
-                   {k: v for k, v in copies[0].items() if k != "source"} for r in copies[1:]):
+            if any(
+                {k: v for k, v in r.items() if k != "source"}
+                != {k: v for k, v in copies[0].items() if k != "source"}
+                for r in copies[1:]
+            ):
                 reason = "超出 MVP 范围：同明细版本冲突"
                 for field in ("item", "total", "freight"):
                     amounts = [r[field] for r in copies if r[field] is not None]
@@ -165,8 +176,11 @@ def payments(result):
         if sum(r["item"] for r in lines) + first["freight"] != first["total"]:
             reason = "商品实付与整单金额不符"
         shares = [r["allocation"] for r in lines]
-        if first["discount"] is not None and None not in shares and (
-                min(shares) < 0 or sum(shares) != first["discount"]):
+        if (
+            first["discount"] is not None
+            and None not in shares
+            and (min(shares) < 0 or sum(shares) != first["discount"])
+        ):
             reason = "优惠分摊不符"
         if reason:
             result.payment_gaps.add(code)
@@ -177,15 +191,40 @@ def payments(result):
             result.pending.add(code)
             for row in lines:
                 if row["allocation"] is None or row["discount"] is None:
-                    data.issue(code, row["source"], "超出 MVP 范围：缺少优惠分摊依据",
-                               "利润待核算", "", order, row["line"])
+                    data.issue(
+                        code,
+                        row["source"],
+                        "超出 MVP 范围：缺少优惠分摊依据",
+                        "利润待核算",
+                        "",
+                        order,
+                        row["line"],
+                    )
+        if any(row["state"] == "已取消" for row in lines):
+            # 付款仍保留，但取消后的成本冲回不在简化毛利范围内。
+            result.pending.add(code)
+            data.issue(
+                code, first["source"], "超出 MVP 范围：付款后取消，需复核成本", "利润待核算", "", order
+            )
         result.originals.add((code, order))
         for i, row in enumerate(lines):
             # 整单金额与买家运费仅落在稳定排序后的首行。
-            result.entries.append(Entry(code, order, row["payment"], "商品", row["line"],
-                                        row["source"], row["item"], row["freight"] if not i else None,
-                                        paid=row["total"] if not i else None,
-                                        spec=row["spec"], qty=row["qty"], allocation=row["allocation"]))
+            result.entries.append(
+                Entry(
+                    code,
+                    order,
+                    row["payment"],
+                    "商品",
+                    row["line"],
+                    row["source"],
+                    row["item"],
+                    row["freight"] if not i else None,
+                    paid=row["total"] if not i else None,
+                    spec=row["spec"],
+                    qty=row["qty"],
+                    allocation=row["allocation"],
+                )
+            )
 
 
 def refunds(result):
@@ -214,9 +253,14 @@ def refunds(result):
         if state in ("申请中", "失败") or (at and at.date() != data.day):
             data.issue(code, source, "未成功或非当日退款", "不计入", "", order, event)
             continue
-        if (state != "成功" or not at or total is None or total < 0
-                or any(v is not None and v < 0 for v in (goods, freight))
-                or (None not in (goods, freight) and goods + freight != total)):
+        if (
+            state != "成功"
+            or not at
+            or total is None
+            or total < 0
+            or any(v is not None and v < 0 for v in (goods, freight))
+            or (None not in (goods, freight) and goods + freight != total)
+        ):
             result.refund_gaps.add(code)
             data.issue(code, source, "退款状态、日期或金额异常", "隔离", "", order, event)
             continue
@@ -225,7 +269,9 @@ def refunds(result):
             result.pending.add(code)
             reason = "原单关联待复核" if (code, order) not in result.originals else "退款拆分缺失"
             data.issue(code, source, reason, "退款已计，利润待核算", "", order, event)
-        result.entries.append(Entry(code, order, event, "退款", "", source, goods, freight, refund=total))
+        result.entries.append(
+            Entry(code, order, event, "退款", "", source, goods, freight, refund=total)
+        )
 
 
 def check_evidence(result):
@@ -246,7 +292,11 @@ def check_evidence(result):
             data.issue(code, source, "退款资料不完整", "待核实")
         if subsidy != ZERO or restore != "否":
             result.pending.add(code)
-            msg = "超出 MVP 范围：补贴或成本恢复" if subsidy not in (None, ZERO) or restore == "是" else "补贴或成本恢复依据不足"
+            msg = (
+                "超出 MVP 范围：补贴或成本恢复"
+                if subsidy not in (None, ZERO) or restore == "是"
+                else "补贴或成本恢复依据不足"
+            )
             data.issue(code, source, msg, "利润待核算")
 
 

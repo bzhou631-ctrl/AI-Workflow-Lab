@@ -1,4 +1,5 @@
 """生成独立的教学模拟输入。已有目录绝不覆盖。"""
+
 import argparse
 from datetime import date, datetime, time
 from pathlib import Path
@@ -10,9 +11,27 @@ from openpyxl.utils import get_column_letter
 DEFAULT_DAY = "2026-12-27"
 ROOT = Path(__file__).resolve().parents[1]
 LAYOUTS = {
-    "淘宝": ("TB", 8, "订单明细", 1, "店铺ID 主订单号 子订单号 规格ID 购买数量 订单状态 付款时间 商品实付 订单实付 买家运费 修改时间"),
-    "京东": ("JD", 6, "商品清单", 2, "店铺编码 订单号 行项目号 SKU编码 商品数量 当前状态 支付成功时间 商品支付额 订单支付额 运费 更新时间"),
-    "拼多多": ("PD", 6, "订单商品", 3, "店铺编号 订单编号 明细号 规格编码 件数 交易状态 支付时间 商品实付分 订单实付分 运费分 状态时间"),
+    "淘宝": (
+        "TB",
+        8,
+        "订单明细",
+        1,
+        "店铺ID 主订单号 子订单号 规格ID 购买数量 订单状态 付款时间 商品实付 订单实付 买家运费 修改时间",
+    ),
+    "京东": (
+        "JD",
+        6,
+        "商品清单",
+        2,
+        "店铺编码 订单号 行项目号 SKU编码 商品数量 当前状态 支付成功时间 商品支付额 订单支付额 运费 更新时间",
+    ),
+    "拼多多": (
+        "PD",
+        6,
+        "订单商品",
+        3,
+        "店铺编号 订单编号 明细号 规格编码 件数 交易状态 支付时间 商品实付分 订单实付分 运费分 状态时间",
+    ),
 }
 EXTRA = "支付编号 整单优惠 明细分摊"
 LISTS = {
@@ -73,9 +92,24 @@ def generate(folder, day, case="demo"):
 
                 for j, (amount, cost) in enumerate(values, 1):
                     spec = f"S{j}"
-                    rows.append([shop, "00001", f"{j:03}", spec, 1, "已付款", paid,
-                                 money(amount), money(total), money(freight), paid,
-                                 "P001", money(0), money(0)])
+                    rows.append(
+                        [
+                            shop,
+                            "00001",
+                            f"{j:03}",
+                            spec,
+                            1,
+                            "已付款",
+                            paid,
+                            money(amount),
+                            money(total),
+                            money(freight),
+                            paid,
+                            "P001",
+                            money(0),
+                            money(0),
+                        ]
+                    )
                     if case != "issues" or shop != "JD002":
                         tables["成本"].append(base + [spec, "SKU-" + shop + spec, day.isoformat(), cost])
                 if shop == "TB001":

@@ -2,7 +2,33 @@
 
 一个从企业业务需求出发的 AI 自动化学习项目。每个案例都会记录输入、处理规则、输出、异常和验收结果，便于自己复习，也便于在面试中说明设计选择和验证依据。
 
-**当前进度**　多店铺 Excel 订单处理与财务销售日报项目已完成第四阶段工作流设计。可依次查看[需求规格](docs/requirements/multi-store-sales-daily-report.md)、[工作流设计](docs/workflows/multi-store-sales-daily-report.md)和[模拟输入与复核表字段](docs/workflows/sales-daily-report-fields.md)。下一阶段为任务拆分。业务实现和验收尚未开始，现有测试仅检查开发环境。
+## 多店铺销售日报 · Windows 演示
+
+**双击 [run.bat](run.bat)，按回车使用 2026-12-27。** 在本机 `data/output/2026-12-27/` 打开版本号最大的 Excel。若首次运行且默认输入目录不存在，交互入口会创建 20 店教学模拟数据。重跑生成新版，原始输入和已有输出不变。新电脑先按下文安装环境。
+
+打开“经营日报”核对 20 家店铺、支付 1,231 元、退款 10 元、净销售额 1,221 元、基础商品毛利 778 元。在“异常记录明细”查看重复行及申请中的退款，再从“有效交易明细”反查原文件和行号。同目录的经营分析提示词可复制到 ChatGPT，不自动联网。
+
+```powershell
+# 在项目根目录执行，已生成的输入无需再次生成
+.\.venv\Scripts\python.exe -m src --date 2026-12-27
+
+# 换日期时，先生成对应模拟资料。生成器拒绝覆盖已有目录
+.\.venv\Scripts\python.exe -m src.samples --date 2026-12-28
+.\.venv\Scripts\python.exe -m src --date 2026-12-28
+```
+
+可选样本用 `--case check`（手算）或 `--case issues`（异常）。例如下列生成命令仅在对应目录不存在时执行。业务输入、日报与日志仅保留在本机。
+
+```powershell
+.\.venv\Scripts\python.exe -m src.samples --case check --dest data/input/check
+.\.venv\Scripts\python.exe -m src --input data/input/check --output data/output/手算验证
+.\.venv\Scripts\python.exe -m src.samples --case issues --dest data/input/issues
+.\.venv\Scripts\python.exe -m src --input data/input/issues --output data/output/异常演示
+```
+
+**使用限制**　只接受本项目模拟格式。订单文件名以前五位店号开头，如 TB001.xlsx。缺报或未决争议时首页提示不完整，金额仅供核对。毛利缺依据显示待核算。修复输入后按相同日期重新运行。写出失败请检查目录权限、空间及硬链接支持，建议使用本地 NTFS。查看 `logs/sales.log` 定位失败步骤。
+
+[测试与学习笔记](docs/learning/02-sales-mvp.md) · [MVP 范围](docs/requirements/multi-store-sales-daily-report/mvp.md) · [长期需求](docs/requirements/multi-store-sales-daily-report.md) · [工作流](docs/workflows/multi-store-sales-daily-report.md) · [模拟字段](docs/workflows/sales-daily-report-fields.md)
 
 [环境记录](docs/environment.md) · [学习进度](docs/progress.md) · [第一阶段学习笔记](docs/learning/01-initialization.md) · [技能用法](docs/skills.md) · [协作规范](AGENTS.md)
 
@@ -17,7 +43,7 @@ Set-Location 'D:\AI-Workflow-Lab'
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-预期显示 Python 3.12.14、`No broken requirements found.` 和 `6 passed`。首次导入大一些的库可能需要几秒。测试只检查本地环境，不需要密钥或联网。
+本机 Python 3.12.14。回归测试包含环境、业务、Excel 和 Windows 双入口，交付时共 50 项通过。测试不需要密钥或联网。
 
 也可以先激活虚拟环境，后续命令就能简写。退出后只会恢复当前终端的解释器选择。
 

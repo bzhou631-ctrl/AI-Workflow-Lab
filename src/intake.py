@@ -1,4 +1,5 @@
 """模拟输入协议。保留源坐标，无法解析的金额不补零。"""
+
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -11,10 +12,21 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from .samples import EXTRA, LAYOUTS, LISTS
 
-FIELDS = "shop order line spec qty state at item total freight updated payment discount allocation".split()
+FIELDS = (
+    "shop order line spec qty state at item total freight updated payment discount allocation".split()
+)
 PLATFORMS = {f"{p}{i:03}": name for name, (p, n, *_) in LAYOUTS.items() for i in range(1, n + 1)}
 ZERO = Decimal(0)
-READ_ERRORS = (OSError, InvalidFileException, BadZipFile, ParseError, KeyError, ValueError, IndexError, EOFError)
+READ_ERRORS = (
+    OSError,
+    InvalidFileException,
+    BadZipFile,
+    ParseError,
+    KeyError,
+    ValueError,
+    IndexError,
+    EOFError,
+)
 
 
 @dataclass
@@ -69,8 +81,11 @@ def records(path, name, start, columns):
             if any(header.count(k) != 1 for k in labels):
                 raise ValueError("必要表头缺失或重复")
             indices = [header.index(k) for k in labels]
-            return [(f"{path.name} / {name} / {n}", [row[i] for i in indices])
-                    for n, row in enumerate(rows, start + 1) if any(v is not None for v in row)]
+            return [
+                (f"{path.name} / {name} / {n}", [row[i] for i in indices])
+                for n, row in enumerate(rows, start + 1)
+                if any(v is not None for v in row)
+            ]
         finally:
             book.close()
 
