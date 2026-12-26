@@ -1,0 +1,5 @@
+interface:
+  display_name: "Handoff · 项目交接"
+  short_description: "核实项目进度、测试和 Git 状态，生成中文交接文档与新聊天提示词"
+policy:
+  allow_implicit_invocation: false
