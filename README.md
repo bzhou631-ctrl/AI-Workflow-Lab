@@ -32,6 +32,23 @@
 
 [环境记录](docs/environment.md) · [学习进度](docs/progress.md) · [第一阶段学习笔记](docs/learning/01-initialization.md) · [技能用法](docs/skills.md) · [协作规范](AGENTS.md)
 
+## 面试演示 · 本地 RAG
+
+RAG（检索增强生成）先找业务依据，再请模型解释。项目从 [10 条财务规则](prompts/finance_rules.json)中选择最多 3 条，连同编号、来源和脱敏汇总写入提示词。生成环节由人检查后手动复制到 ChatGPT，程序不联网。
+
+在项目根目录运行以下 PowerShell 命令。首次生成异常样本，已有样本可直接复用。
+
+```powershell
+if (-not (Test-Path 'data/input/rag-issues')) {
+    .\.venv\Scripts\python.exe -m src.samples --case issues --dest data/input/rag-issues
+}
+.\.venv\Scripts\python.exe -m src --input data/input/rag-issues --output data/output/RAG --question "商品成本缺失，能否按零处理？"
+```
+
+终端展示 `[F03]`，已核实的净销售额为 1,110 元，日报不完整，基础商品毛利待核算。删去 `--question` 和问题即可按实际异常检索，在 `data/output/RAG/2026-12-27/` 打开最新的 `_经营分析提示词.txt`。改问“订单的快递单号在哪里查询？”会提示依据不足。
+
+仅用模拟问题，终端历史可能保留输入。只复制提示词文件内容，避免附带原表、终端明细或日志。参见[执行顺序、实测结果与面试回答](docs/learning/03-local-rag.md)。
+
 ## 在这台电脑上运行
 
 在 PowerShell 中执行以下命令。已经配置好的项目无需重新安装。
@@ -43,7 +60,7 @@ Set-Location 'D:\AI-Workflow-Lab'
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-本机 Python 3.12.14。回归测试包含环境、业务、Excel 和 Windows 双入口，交付时共 50 项通过。测试不需要密钥或联网。
+本机 Python 3.12.14。回归测试包含环境、业务、Excel、Windows 双入口和本地 RAG，共 69 项通过。测试不需要密钥或联网。
 
 也可以先激活虚拟环境，后续命令就能简写。退出后只会恢复当前终端的解释器选择。
 
@@ -78,7 +95,7 @@ python -m venv .venv
 | 初始化 | 解释器隔离、依赖管理、版本控制、环境测试 | Python、venv、pip、Git、GitHub、pytest、Codex Skills |
 | 数据自动化 | 先约定业务规则，再处理表格、异常、日志和重复运行 | pandas、openpyxl |
 | 应用集成 | 练习提示词、API 请求、配置管理和人工复核 | requests、python-dotenv，后续按需引入模型接口 |
-| 工作流与交付 | 按具体场景学习工具连接、界面自动化、知识检索、智能体和自定义技能 | 计划学习 MCP、RPA、RAG、Agent |
+| 工作流与交付 | 按具体场景学习知识检索、工具连接、界面自动化和智能体 | 已实践关键词 RAG，后续学习 MCP、RPA、Agent |
 
 ## 目录导览
 

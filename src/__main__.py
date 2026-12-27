@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--input", type=Path, help="指定模拟输入批次目录")
     parser.add_argument("--output", type=Path, default=ROOT / "data/output")
     parser.add_argument("--interactive", action="store_true", help="交互式选择日期")
+    parser.add_argument("--question", help="按脱敏问题检索并展示提示词，默认按日报异常检索")
     args = parser.parse_args()
     stage = "日期检查"
     try:
@@ -80,7 +81,10 @@ def main():
         try:
             from .prompt import save_prompt
 
-            print("本地经营分析提示词", save_prompt(path))
+            prompt = save_prompt(path, question=args.question)
+            print("本地经营分析提示词", prompt)
+            if args.question is not None:
+                print(prompt.read_text(encoding="utf-8"))
         except Exception as exc:
             logging.warning("提示词生成失败 %s", type(exc).__name__)
             print("提示词未保存，Excel 日报已正常生成。")
